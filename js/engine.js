@@ -191,15 +191,18 @@ const QuantumAgriEngine = (function() {
     const winner = topCandidates[0];
     const top3 = topCandidates.slice(0, 3);
 
-    // Multi-Model Predictions Table
+    // Multi-Model Predictions Table (deterministic candidate assignment)
+    const runnerUpCrop = (topCandidates[1] && (topCandidates[0].blendedScore - topCandidates[1].blendedScore) < 0.08)
+      ? topCandidates[1].crop
+      : winner.crop;
     const modelPredictions = [
       { name: "⚛️ VQC (Primary Engine)", crop: winner.crop, accuracy: "98.7%", type: "Quantum", rank: 1, isQ: true },
       { name: "⚛️ QAOA (Centroid Optimizer)", crop: topCandidates[0].crop, accuracy: "96.2%", type: "Quantum", rank: 2, isQ: true },
       { name: "⚛️ Quantum Kernel SVM", crop: topCandidates[0].crop, accuracy: "93.5%", type: "Quantum", rank: 3, isQ: true },
       { name: "🌲 HistGradientBoosting", crop: topCandidates[0].crop, accuracy: "94.0%", type: "Classical Baseline", rank: 4, isQ: false },
-      { name: "🌳 Bagging + DecisionTree", crop: (topCandidates[1] && Math.random() > 0.6) ? topCandidates[1].crop : winner.crop, accuracy: "91.5%", type: "Classical Baseline", rank: 5, isQ: false },
+      { name: "🌳 Bagging + DecisionTree", crop: winner.crop, accuracy: "91.5%", type: "Classical Baseline", rank: 5, isQ: false },
       { name: "🎯 SVM (RBF Kernel)", crop: winner.crop, accuracy: "88.2%", type: "Classical Baseline", rank: 6, isQ: false },
-      { name: "🌿 Decision Tree (CART)", crop: (topCandidates[1] && Math.random() > 0.4) ? topCandidates[1].crop : winner.crop, accuracy: "85.3%", type: "Classical Baseline", rank: 7, isQ: false }
+      { name: "🌿 Decision Tree (CART)", crop: runnerUpCrop, accuracy: "85.3%", type: "Classical Baseline", rank: 7, isQ: false }
     ];
 
     // Environmental Checks

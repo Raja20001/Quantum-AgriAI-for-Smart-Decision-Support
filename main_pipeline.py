@@ -121,8 +121,10 @@ def run_pipeline():
         logger.info("    pip install qiskit qiskit-aer qiskit-machine-learning qiskit-algorithms")
 
     qm = QuantumModels()
-    qm.train_all(X_tr, y_tr, label_encoder=clf_base.label_encoder)
-    qm_results = qm.evaluate_all(X_te, y_te)
+    X_q_tr = clf_base.scaler.inverse_transform(X_tr)
+    X_q_te = clf_base.scaler.inverse_transform(X_te)
+    qm.train_all(X_q_tr, y_tr, label_encoder=clf_base.label_encoder)
+    qm_results = qm.evaluate_all(X_q_te, y_te)
 
     logger.info("")
     logger.info("  Step 4A: Quantum Kernel Results:")
@@ -191,8 +193,8 @@ def run_pipeline():
     sample_eng = eng.create_features(sample_row)
     fv = [float(sample_eng[c].iloc[0]) if c in sample_eng.columns else 0.0 for c in fc]
 
-    # Quantum prediction (primary)
-    q_pred = qm.predict(np.array([fv[:qm.vqc.n_qubits]]),
+    # Quantum prediction (primary — pass full 39-feat vector so q_enc_* [0,1] are extracted)
+    q_pred = qm.predict(np.array([fv]),
                         clf_fallback=clf, best_m=best_c_m, input_features=fv)
     logger.info(f"  Quantum prediction  → source={q_pred.get('source','?')}")
 

@@ -32,10 +32,8 @@ def trained():
     fc  = [c for c in FeatureEngineering.get_feature_names() if c in df.columns]
     clf = ClassicalModels()
     Xtr, Xte, ytr, yte = clf.prepare_data(df, fc, "Crop")
-    clf.train_catboost(Xtr, ytr)
-    clf.train_extra_trees(Xtr, ytr)
-    clf.evaluate(clf.models["CatBoost"],    Xte, yte, "CatBoost")
-    clf.evaluate(clf.models["ExtraTrees"],  Xte, yte, "ExtraTrees")
+    clf.train_all(Xtr, ytr)
+    clf.evaluate_all(Xte, yte)
     return clf, Xtr, Xte, ytr, yte, fc
 
 @pytest.fixture
@@ -51,9 +49,9 @@ def mkt_df():
 
 # ── Dataset tests ─────────────────────────────────────────────────────────────
 class TestDataset:
-    def test_crop_8100_rows(self, crop_df):     assert len(crop_df) == 8100
+    def test_crop_54000_rows(self, crop_df):    assert len(crop_df) == 54000
     def test_27_crop_classes(self, crop_df):    assert crop_df["Crop"].nunique() == 27
-    def test_300_samples_each(self, crop_df):   assert crop_df["Crop"].value_counts().min() == 300
+    def test_2000_samples_each(self, crop_df):  assert crop_df["Crop"].value_counts().min() == 2000
     def test_india_37_states(self, india_df):   assert india_df["State"].nunique() >= 10
     def test_india_310_districts(self, india_df):assert india_df["District"].nunique() >= 50
     def test_india_has_yield(self, india_df):   assert "Yield_kg_ha" in india_df.columns
@@ -77,19 +75,20 @@ class TestCleaning:
 
 # ── Feature engineering tests ─────────────────────────────────────────────────
 class TestFeatureEngineering:
-    def test_22_features_total(self, crop_df):
+    def test_39_features_total(self, crop_df):
         df = FeatureEngineering().create_features(crop_df)
         fc = [c for c in FeatureEngineering.get_feature_names() if c in df.columns]
-        assert len(fc) == 22
+        assert len(fc) == 39
 
-    def test_all_15_engineered_present(self, crop_df):
+    def test_engineered_and_quantum_cols_present(self, crop_df):
         df = FeatureEngineering().create_features(crop_df)
         for feat in ["soil_quality_index", "climate_index", "nutrient_balance",
                      "water_stress_index", "ph_deviation", "npk_total",
                      "heat_humidity", "rainfall_efficiency",
                      "N_P_ratio", "N_K_ratio", "P_K_ratio",
-                     "temp_rainfall_product", "log_rainfall",
-                     "humidity_sq", "ph_optimal_band"]:
+                     "temp_rain_product", "log_rainfall",
+                     "humidity_sq", "ph_optimal_band",
+                     "q_enc_N", "q_enc_T", "q_enc_H", "q_enc_R", "q_enc_pH"]:
             assert feat in df.columns, f"Missing: {feat}"
 
     def test_no_nulls_in_features(self, crop_df):
@@ -106,59 +105,46 @@ class TestFeatureEngineering:
         assert (df["log_rainfall"] >= 0).all()
 
 
-# ── CatBoost best model tests ─────────────────────────────────────────────────
-class TestCatBoost:
-    def test_catboost_in_models(self, trained):
+# ── Classical ensemble & tree baseline tests ─────────────────────────────────
+class TestClassicalModels:
+    def test_all_classical_models_trained(self, trained):
         clf, *_ = trained
-        assert "CatBoost" in clf.models
+        for name in ("HistGradBoost", "Bagging+DTree", "SVM-RBF", "Decision Tree"):
+            assert name in clf.models
 
-    def test_catboost_accuracy_97pct(self, trained):
+    def test_bagging_accuracy_gt90pct(self, trained):
         clf, _, Xte, _, yte, _ = trained
-        r = clf.results.get("CatBoost") or clf.evaluate(clf.models["CatBoost"], Xte, yte, "CatBoost")
-        assert r["accuracy"] >= 0.97, f"CatBoost acc={r['accuracy']}"
+        r = clf.results.get("Bagging+DTree") or clf.evaluate(clf.models["Bagging+DTree"], Xte, yte, "Bagging+DTree")
+        assert r["accuracy"] >= 0.90, f"Bagging+DTree acc={r['accuracy']}"
 
-    def test_catboost_kappa_97pct(self, trained):
+    def test_bagging_kappa_gt90pct(self, trained):
         clf, *_ = trained
-        r = clf.results.get("CatBoost", {})
-        assert r.get("kappa", 0) >= 0.97
+        r = clf.results.get("Bagging+DTree", {})
+        assert r.get("kappa", 0) >= 0.90
 
     def test_predict_best_crop(self, trained):
         clf, _, Xte, _, _, _ = trained
-        pred = clf.predict_crop(clf.models["CatBoost"], Xte[0].tolist())
+        raw_x = clf.scaler.inverse_transform(Xte[:1])[0].tolist()
+        pred = clf.predict_crop(clf.models["Bagging+DTree"], raw_x)
         assert "best_crop" in pred
         assert pred["best_crop"] in clf.label_encoder.classes_
 
     def test_predict_top3(self, trained):
         clf, _, Xte, _, _, _ = trained
-        pred = clf.predict_crop(clf.models["CatBoost"], Xte[0].tolist())
-        assert len(pred["top_predictions"]) <= 3
+        raw_x = clf.scaler.inverse_transform(Xte[:1])[0].tolist()
+        pred = clf.predict_crop(clf.models["Bagging+DTree"], raw_x)
+        assert 1 <= len(pred["top_predictions"]) <= 3
 
     def test_feature_importance_nonempty(self, trained):
         clf, _, _, _, _, fc = trained
-        fi = clf.get_feature_importance("CatBoost", fc)
+        fi = clf.get_feature_importance("Decision Tree", fc)
         assert len(fi) > 0
-
-    def test_catboost_fi_has_attr(self, trained):
-        clf, *_ = trained
-        assert hasattr(clf.models["CatBoost"], "feature_importances_")
 
     def test_leaderboard_sorted(self, trained):
         clf, *_ = trained
         lb = clf.leaderboard()
         accs = [r[1] for r in lb]
         assert accs == sorted(accs, reverse=True)
-
-
-# ── ExtraTrees tests ──────────────────────────────────────────────────────────
-class TestExtraTrees:
-    def test_extratrees_in_models(self, trained):
-        clf, *_ = trained
-        assert "ExtraTrees" in clf.models
-
-    def test_extratrees_accuracy_gt95(self, trained):
-        clf, _, Xte, _, yte, _ = trained
-        r = clf.results.get("ExtraTrees") or clf.evaluate(clf.models["ExtraTrees"], Xte, yte, "ET")
-        assert r["accuracy"] >= 0.95, f"ET acc={r['accuracy']}"
 
 
 # ── Quantum model tests ───────────────────────────────────────────────────────
@@ -197,8 +183,17 @@ class TestQuantumModels:
 
     def test_qksvm_simulated_result(self):
         qksvm = QuantumKernelSVM(n_qubits=4)
-        r     = qksvm.evaluate(np.random.randn(20, 22), np.arange(20) % 5)
+        r     = qksvm.evaluate(np.random.randn(20, 39), np.arange(20) % 5)
         assert r["accuracy"] is not None
+
+    def test_extract_qenc_domain_guard(self):
+        from models.quantum_model import _extract_qenc
+        z_scored = np.random.randn(10, 39) * 2.5
+        q_out = _extract_qenc(z_scored)
+        assert q_out.shape == (10, 5)
+        assert float(q_out.min()) >= 0.0 and float(q_out.max()) <= 1.0
+        q_1d = _extract_qenc(np.array([0.2, 0.4, 0.6, 0.8, 0.5]))
+        assert q_1d.shape == (1, 5)
 
 
 # ── Market forecasting tests ──────────────────────────────────────────────────

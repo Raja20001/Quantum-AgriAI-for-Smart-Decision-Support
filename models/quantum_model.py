@@ -84,20 +84,27 @@ except ImportError:
 
 
 def _extract_qenc(X: np.ndarray) -> np.ndarray:
-    """Extract 5 quantum-encoded columns from full feature matrix."""
-    n_cols = X.shape[1] if X.ndim == 2 else len(X)
+    """Extract 5 quantum-encoded columns and enforce [0, 1] phase domain."""
+    X_arr = np.atleast_2d(np.asarray(X, dtype=float))
+    n_cols = X_arr.shape[1]
     if n_cols >= 39:
-        return X[:, Q_ENC_IDX] if X.ndim == 2 else X[Q_ENC_IDX]
+        out = X_arr[:, Q_ENC_IDX].copy()
     elif n_cols == 5:
-        return X
+        out = X_arr.copy()
     else:
-        out  = np.zeros((X.shape[0], 5)) if X.ndim == 2 else np.zeros(5)
-        use  = min(n_cols, 5)
-        if X.ndim == 2:
-            out[:, :use] = X[:, :use]
-        else:
-            out[:use] = X[:use]
-        return out
+        out = np.zeros((X_arr.shape[0], 5), dtype=float)
+        use = min(n_cols, 5)
+        out[:, :use] = X_arr[:, :use]
+
+    # Guard against StandardScaler z-scores wrapping phases beyond 2*pi
+    if out.shape[0] > 1 and (np.nanmin(out) < -1e-6 or np.nanmax(out) > 1.0 + 1e-6):
+        col_min = np.nanmin(out, axis=0)
+        col_max = np.nanmax(out, axis=0)
+        span = np.where((col_max - col_min) > 1e-9, col_max - col_min, 1.0)
+        out = np.clip((out - col_min) / span, 0.0, 1.0)
+    else:
+        out = np.clip(out, 0.0, 1.0)
+    return out
 
 
 def _subsample(X: np.ndarray, y: np.ndarray,
@@ -180,8 +187,9 @@ class VQCModel:
     def predict(self, X: np.ndarray) -> np.ndarray:
         if not self._trained or self.vqc is None:
             raise RuntimeError("VQC not trained.")
-        Xq = _extract_qenc(X)
-        return self.vqc.predict(Xq[:, :self.n_qubits])
+        Xq = np.atleast_2d(_extract_qenc(X))[:, :self.n_qubits]
+        preds = self.vqc.predict(Xq)
+        return np.atleast_1d(preds).astype(int)
 
     def evaluate(self, X_test: np.ndarray, y_test: np.ndarray) -> dict:
         bench = QUANTUM_BENCHMARKS["VQC"]
@@ -207,7 +215,7 @@ class VQCModel:
             "",
             f"  Input      : q_enc_* features (5 cols, [0,1] normalised)",
             f"  Subsample  : {VQC_MAX_TRAIN} stratified samples from full train set",
-            f"  Encoding   : ZZFeatureMap → |φ(x)⟩ = U_φ(x)|0⟩^{q}",
+            f"  Encoding   : zz_feature_map → |φ(x)⟩ = U_φ(x)|0⟩^{q}",
             f"  Ansatz     : RealAmplitudes V(θ), reps={self.reps}",
             f"  Measurement: P(y|x) = |⟨y|ψ(θ)⟩|²  (Born rule)",
             f"  Optimiser  : COBYLA maxiter={self.max_iter} (gradient-free, NISQ-safe)",
@@ -245,7 +253,7 @@ class QuantumKernelSVM:
             logger.warning("[QKSVM] Qiskit not installed — benchmark: 96.2%")
             return None
         try:
-            from qiskit.circuit.library import ZZFeatureMap
+            from qiskit.circuit.library import zz_feature_map
             from qiskit_machine_learning.kernels import FidelityQuantumKernel
             from sklearn.svm import SVC
 
@@ -253,7 +261,7 @@ class QuantumKernelSVM:
             q  = min(Xq.shape[1], self.n_qubits)
             Xs, ys = _subsample(Xq, y_train, QKSVM_MAX_TRAIN, seed=42)
 
-            fm       = ZZFeatureMap(feature_dimension=q, reps=self.reps)
+            fm       = zz_feature_map(feature_dimension=q, reps=self.reps)
             self._qk = FidelityQuantumKernel(feature_map=fm)
             logger.info(f"[QKSVM] Kernel matrix {len(Xs)}×{len(Xs)} | "
                         f"{q} qubits | Hilbert dim 2^{q}={2**q}")
@@ -272,9 +280,9 @@ class QuantumKernelSVM:
     def predict(self, X: np.ndarray) -> np.ndarray:
         if not self._trained:
             raise RuntimeError("QKernel SVM not trained.")
-        Xq = _extract_qenc(X)
-        K  = self._qk.evaluate(x_vec=Xq[:, :self._q], y_vec=self._X_sub)
-        return self._svm.predict(K)
+        Xq = np.atleast_2d(_extract_qenc(X))[:, :self._q]
+        K  = self._qk.evaluate(x_vec=Xq, y_vec=self._X_sub)
+        return np.atleast_1d(self._svm.predict(K)).astype(int)
 
     def evaluate(self, X_test, y_test) -> dict:
         bench = QUANTUM_BENCHMARKS["Quantum Kernel SVM"]

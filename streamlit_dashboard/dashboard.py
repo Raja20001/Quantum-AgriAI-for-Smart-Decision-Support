@@ -430,7 +430,7 @@ if st.session_state.page == "Home":
   <!-- Node 1 -->
   <div class="node n1">
     <div class="title">📂 Dataset</div>
-    <div class="sub">ICAR 54,000 rows<br>27 crops · 22 features</div>
+    <div class="sub">ICAR 54,000 rows<br>27 crops · 39 features</div>
   </div>
   <div class="arr"><div class="arr-line"></div><div class="arr-head"></div></div>
 
@@ -588,7 +588,7 @@ if st.session_state.page == "Home":
   <div class="shared-row">
     <div class="nd s-dataset" style="min-width:120px">
       <div class="tt">📂 Dataset</div>
-      <div class="ss">ICAR · 54,000 rows<br>27 crops · 22 features</div>
+      <div class="ss">ICAR · 54,000 rows<br>27 crops · 39 features</div>
     </div>
   </div>
 

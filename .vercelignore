@@ -17,6 +17,12 @@ config/
 web_dashboard/
 *.pptx
 *.pdf
+*.docx
+conference/
+journal/
+Final Paper/
+outputs/
+.cache/
 .git/
 .github/
 

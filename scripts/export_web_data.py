@@ -5,6 +5,7 @@ Export optimized datasets into clean JSON for static web deployment
 """
 import os
 import json
+import zlib
 import pandas as pd
 import numpy as np
 
@@ -65,8 +66,8 @@ for crop_name, grp in df_crop.groupby(target_col):
         "temp":(15,35),"humidity":(40,80),"rainfall":(50,150),"ph":(5.5,7.5),
         "sow":"Varies","harvest":"Varies","season":"General","days":"90-120","emoji":"🌱"
     })
-    means = {f: round(float(grp[f].mean()), 2) for f in features}
-    stds  = {f: round(float(grp[f].std()) if grp[f].std() > 0.1 else 1.0, 2) for f in features}
+    means = {f: round(float(np.nan_to_num(grp[f].mean(), nan=0.0)), 2) for f in features}
+    stds  = {f: round(float(grp[f].std()) if pd.notna(grp[f].std()) and grp[f].std() > 0.1 else 1.0, 2) for f in features}
     
     crop_database[crop_name] = {
         "name": crop_name,
@@ -99,9 +100,9 @@ india_summary = {}
 for s in states:
     sdf = df_india[df_india['State'] == s]
     districts = sorted(sdf['District'].dropna().unique().tolist())
-    top_crops = sdf['Crop'].value_counts().head(8).to_dict()
-    avg_yield = sdf.groupby('Crop')['Yield_kg_ha'].mean().round(1).to_dict()
-    avg_price = sdf.groupby('Crop')['Price_INR_q'].mean().round(0).to_dict()
+    top_crops = {str(k): int(v) for k, v in sdf['Crop'].value_counts().head(8).items()}
+    avg_yield = {str(k): round(float(np.nan_to_num(v, nan=0.0)), 1) for k, v in sdf.groupby('Crop')['Yield_kg_ha'].mean().items()}
+    avg_price = {str(k): round(float(np.nan_to_num(v, nan=0.0)), 0) for k, v in sdf.groupby('Crop')['Price_INR_q'].mean().items()}
     seasons = sdf['Season'].dropna().unique().tolist() if 'Season' in sdf.columns else ["Kharif", "Rabi"]
     india_summary[s] = {
         "state": s,
@@ -134,11 +135,11 @@ for c in market_crops:
     min_p  = round(float(cdf['Price_INR_q'].min()), 1)
     max_p  = round(float(cdf['Price_INR_q'].max()), 1)
     
-    # 12-month synthetic smoothed price trend based on historical mean & std
-    np.random.seed(abs(hash(c)) % 10000)
+    # 12-month deterministic smoothed price trend anchored to fixed CRC32 seed
+    rng = np.random.default_rng(zlib.crc32(c.encode("utf-8")) % 100000)
     base_wave = np.sin(np.linspace(0, 2 * np.pi, 12)) * (std_p * 0.7)
-    noise = np.random.normal(0, std_p * 0.2, 12)
-    trend = [round(float(mean_p + base_wave[i] + noise[i]), 1) for i in range(12)]
+    noise = rng.normal(0, std_p * 0.2, 12)
+    trend = [round(float(max(1.0, mean_p + base_wave[i] + noise[i])), 1) for i in range(12)]
     
     market_summary[c] = {
         "crop": c,
